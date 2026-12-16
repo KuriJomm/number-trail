@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="et">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Tähepurustaja</title>
+<meta name="claude:search" content="Tähepurustaja is an Estonian children's learning game where you tap blocks to smash the right letters and numbers. It has finding, ordering, word and sum levels, and collectible monsters.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: big task card on top, 4x4 block wall, small footer */
+:root{--bg:#1d2b53;--card:#fff8e7;--ink:#1d2b53;--mute:#b9c4e6;--gold:#ffd23f;color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:#fff;font-family:"Nunito",ui-rounded,system-ui,sans-serif;font-weight:800;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.app{min-height:100%;box-sizing:border-box;max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding-block:14px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid #fff}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bar button{background:#32447a;border-radius:12px;padding:10px 14px}
+#task{background:var(--card);color:var(--ink);border-radius:18px;padding:12px;text-align:center;min-height:96px;display:flex;flex-direction:column;justify-content:center}
+#task small{font-size:17px}
+#task b{font-size:46px;line-height:1.15;letter-spacing:.06em}
+#dots{display:flex;justify-content:center;gap:8px}
+#dots i{width:16px;height:16px;border-radius:50%;background:#32447a}
+#dots i.f{background:var(--gold)}
+#wall{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.b{aspect-ratio:1;border-radius:14px;font-size:40px;text-shadow:0 2px 3px #0006;box-shadow:inset 0 -6px 0 #0004}
+.b.gone{visibility:hidden}
+.b.no{animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+.bit{position:fixed;width:14px;height:14px;border-radius:3px;pointer-events:none;transition:transform .6s ease-out,opacity .6s}
+#zoo{text-align:center;font-size:30px;min-height:40px;overflow-wrap:anywhere}
+#zoo small{font-size:14px;color:var(--mute);display:block}
+.over{position:fixed;inset:0;background:#0a1028ee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+.over h1{margin:0;font-size:34px}
+.over button{width:100%;max-width:300px;padding:16px;border-radius:16px;font-size:21px;background:var(--gold);color:var(--ink)}
+#egg{font-size:130px;background:none;width:auto;padding:0;color:#fff}
+@media (prefers-reduced-motion:reduce){.b.no{animation:none}.bit{display:none}}
+</style>
+<div class="app">
+  <div class="bar"><button id="menuBtn">← Tasemed</button><span>⭐ <span id="score">0</span></span><button id="snd" aria-label="Heli">🔊</button></div>
+  <div id="task"></div>
+  <div id="dots"></div>
+  <div id="wall"></div>
+  <div id="zoo"></div>
+</div>
+<div class="over" id="menu">
+  <h1>Tähepurustaja 💥</h1>
+  <button data-l="1">1. Leia</button>
+  <button data-l="2">2. Järjekord</button>
+  <button data-l="3">3. Sõnad ja arvud</button>
+</div>
+<div class="over" id="hatch" hidden>
+  <h1 id="hText">Koputa muna!</h1>
+  <button id="egg">🥚</button>
+  <button id="again">Järgmine tase ▶</button>
+  <button id="stop">Aitab küll</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const ABC=[...'ABDEFGHIJKLMNOPRSTUVÕÄÖÜ'],NUM=[...'123456789'];
+const COL=['#e5484d','#d6409f','#8e4ec6','#0090ff','#12a594','#30a46c','#f76b15','#c99200'];
+const PETS=['🦖','🐙','🦄','🐲','👾','🦊','🐼','🦁','🐸','🦉','🐳','🤖','🦕','🐯','🐵','🐰','🐻','🐨','🐷','🦈','🐢','🦜','🦔','🐝'];
+const WORDS=[['KASS','🐱'],['KOER','🐶'],['AUTO','🚗'],['PALL','⚽'],['MAJA','🏠'],['KALA','🐟'],['EMA','👩'],['ISA','👨'],['KUU','🌙'],['SUUR','🐘'],['LILL','🌸'],['PUU','🌳'],['KONN','🐸'],['ORAV','🐿️'],['KARU','🐻'],['LAEV','🚢'],['RONG','🚆'],['PANDA','🐼'],['BANAAN','🍌'],['TRAKTOR','🚜'],['RAKETT','🚀'],['LIBLIKAS','🦋']];
+let prog={1:1,2:1,3:1};
+try{Object.assign(prog,JSON.parse(localStorage.getItem('tp-prog')))}catch(_){}
+let level=1,done=0,score=0,need=[],anyOrder=false,muted=false,locked=false,ac,zoo=[];
+try{zoo=JSON.parse(localStorage.getItem('tp-zoo'))||[]}catch(_){}
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+function tone(f,d=0){
+  if(muted)return;
+  try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+    const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+d;o.type='triangle';o.frequency.value=f;
+    g.gain.setValueAtTime(.15,t);g.gain.exponentialRampToValueAtTime(.001,t+.18);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.18)}catch(_){}
+}
+function showZoo(){$('zoo').innerHTML='<small>Minu kollektsioon</small>';$('zoo').append(zoo.length?zoo.join(' '):'🥚')}
+function card(small,big){$('task').innerHTML='';const s=document.createElement('small'),b=document.createElement('b');s.textContent=small;b.textContent=big;$('task').append(s,b)}
+let task;
+function newTask(){
+  let cells,pool;anyOrder=false;locked=false;
+  const n_=prog[level],step=Math.floor((n_-1)/2),size=Math.min(20,12+step*4);
+  if(level===1){
+    pool=done%2?NUM:ABC;const x=rnd(pool);anyOrder=true;need=Array(Math.min(6,3+step)).fill(x);
+    task={s:'Lõhu kõik',big:()=>x};cells=[...need];
+    while(cells.length<size){const c=rnd(pool);if(c!==x)cells.push(c)}
+  }else{
+    if(level===2){
+      pool=done%2?NUM:ABC;const n=Math.min(7,3+step),at=Math.floor(Math.random()*(pool.length-n+1));need=pool.slice(at,at+n);
+      const all=need.join(' ');task={s:'Lõhu järjekorras',big:()=>all};
+    }else if(done%2){
+      pool=NUM;const top=Math.min(20,6+step*3),minus=n_>2&&Math.random()<.5;
+      const sum=2+Math.floor(Math.random()*(top-1)),part=1+Math.floor(Math.random()*(sum-1));
+      need=[String(minus?sum-part:sum)];
+      const q=minus?sum+' − '+part:part+' + '+(sum-part);
+      pool=Array.from({length:Math.max(20,top)},(_,i)=>String(i+1));
+      task={s:'Arvuta ja lõhu vastus',big:()=>q};
+    }else{
+      pool=ABC;const len=Math.min(8,4+step),[w,pic]=rnd(WORDS.filter(w=>w[0].length<=len&&w[0].length>=Math.min(len-2,5)));need=[...w];
+      task={s:'Lao kokku sõna '+pic,big:()=>w};
+    }
+    cells=[...need];
+    while(cells.length<size){const c=rnd(pool);if(!need.includes(c))cells.push(c)}
+  }
+  card('Tase '+n_+' · '+task.s,task.big());
+  $('wall').innerHTML='';
+  mix(cells).forEach((c,i)=>{
+    const b=document.createElement('button');b.className='b';b.textContent=c;b.style.background=COL[(i+Math.floor(i/4))%COL.length];
+    b.onpointerdown=()=>tap(b,c);b.onclick=e=>{if(!e.detail)tap(b,c)};$('wall').append(b);
+  });
+  [...$('dots').children].forEach((d,i)=>d.className=i<done?'f':'');
+}
+function burst(b){
+  const r=b.getBoundingClientRect();
+  for(let i=0;i<10;i++){
+    const p=document.createElement('div');p.className='bit';p.style.background=b.style.background;
+    p.style.left=r.left+r.width/2+'px';p.style.top=r.top+r.height/2+'px';document.body.append(p);p.offsetHeight;
+    p.style.transform=`translate(${Math.random()*160-80}px,${Math.random()*160-60}px) rotate(${Math.random()*360}deg)`;p.style.opacity=0;
+    setTimeout(()=>p.remove(),650);
+  }
+}
+function tap(b,c){
+  if(locked||b.classList.contains('gone'))return;
+  const ok=anyOrder?need.includes(c):need[0]===c;
+  if(!ok){b.classList.remove('no');b.offsetHeight;b.classList.add('no');tone(180);return}
+  need.splice(need.indexOf(c),1);burst(b);b.classList.add('gone');tone(520);tone(780,.07);
+  $('score').textContent=++score;
+  if(need.length)return;
+  locked=true;done++;[...$('dots').children].forEach((d,i)=>d.className=i<done?'f':'');
+  card('Tubli!','🎉');[660,880,1040].forEach((f,i)=>tone(f,.15+i*.1));
+  setTimeout(()=>{
+    if(!locked||!$('menu').hidden)return;
+    if(done<5)return newTask();
+    prog[level]++;try{localStorage.setItem('tp-prog',JSON.stringify(prog))}catch(_){}
+    $('egg').textContent='🥚';$('egg').disabled=false;$('hText').textContent='Koputa muna!';
+    $('again').hidden=$('stop').hidden=true;$('hatch').hidden=false;
+  },1100);
+}
+let cracks=0;
+$('egg').onclick=()=>{
+  tone(300+cracks*120);cracks++;
+  if(cracks<3){$('egg').textContent=cracks===1?'🥚':'🐣';$('hText').textContent='Veel!';return}
+  cracks=0;const left=PETS.filter(p=>!zoo.includes(p)),pet=rnd(left.length?left:PETS);
+  if(left.length)zoo.push(pet);try{localStorage.setItem('tp-zoo',JSON.stringify(zoo))}catch(_){}
+  $('egg').textContent=pet;$('egg').disabled=true;$('hText').textContent=left.length?'Uus sõber!':'Sõber tuli külla!';
+  $('again').hidden=$('stop').hidden=false;showZoo();
+};
+function start(l){level=l;done=0;cracks=0;$('menu').hidden=$('hatch').hidden=true;newTask()}
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>start(+b.dataset.l));
+$('again').onclick=()=>start(level);
+$('stop').onclick=$('menuBtn').onclick=()=>{locked=true;$('hatch').hidden=true;$('menu').hidden=false};
+$('snd').onclick=()=>{muted=!muted;$('snd').textContent=muted?'🔇':'🔊'};
+for(let i=0;i<5;i++)$('dots').append(document.createElement('i'));
+showZoo();
+</script>
