@@ -1,0 +1,181 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Number Trail</title>
+<meta name="claude:search" content="Number Trail is an endless number merge puzzle played by dragging a finger across tiles. Chain equal or doubled numbers, in the style of 2248 or 2048 connect games. There is no game over.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* layout: score bar, chain preview, 5x8 board sized to the screen */
+:root{--bg:#10212b;--well:#0a171f;--fg:#f2f7f5;--mute:#8fabb5;--line:#24414f;--gold:#ffd23f;color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:Fredoka,ui-rounded,system-ui,sans-serif;font-weight:500;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+.app{height:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:8px;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.top{width:100%;max-width:440px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.stat small{display:block;color:var(--mute);font-size:12px}
+.stat b{font-size:22px;font-variant-numeric:tabular-nums}
+.stat.best b{color:var(--gold)}
+button{font:inherit;color:var(--fg);background:var(--line);border:0;border-radius:10px;padding:10px 12px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--gold)}
+#preview{height:40px;min-width:80px;padding:0 16px;box-sizing:border-box;border-radius:20px;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#fff}
+#preview:empty{visibility:hidden}
+.stage{flex:1;min-height:0;width:100%;display:flex;justify-content:center;align-items:flex-start}
+#board{position:relative;background:var(--well);border-radius:14px;touch-action:none;overflow:hidden;flex:none}
+.tile{position:absolute;left:0;top:0;transition:transform .2s ease-in}
+.tile i{position:absolute;inset:5%;border-radius:22%;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;color:#fff;text-shadow:0 1px 2px #0007;box-shadow:inset 0 -4px 0 #0003;transition:transform .1s}
+.tile.on i{transform:scale(1.09);box-shadow:0 0 0 3px #fff}
+#lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#msg{min-height:20px;margin:0;color:var(--mute);font-size:14px;text-align:center}
+@media (prefers-reduced-motion:reduce){.tile,.tile i{transition:none}}
+</style>
+<div class="app">
+  <div class="top">
+    <div class="stat"><small>Score</small><b id="score">0</b></div>
+    <div class="stat best"><small>Best</small><b id="best">0</b></div>
+    <div class="stat"><small>Top tile</small><b id="topTile">2</b></div>
+    <button id="new">New game</button>
+  </div>
+  <div id="preview"></div>
+  <div class="stage"><div id="board"><svg id="lines"></svg></div></div>
+  <p id="msg">Drag across two or more equal numbers. Then you can step up to the double.</p>
+</div>
+<script>
+const W=5,H=8,KEY='number-trail-v1';
+const COL=['#e5484d','#d6409f','#8e4ec6','#5b5bd6','#0090ff','#00a2c7','#12a594','#30a46c','#7cae1e','#e2a300','#f76b15'];
+const $=id=>document.getElementById(id), board=$('board'), svg=$('lines');
+const color=e=>COL[(e-1)%COL.length];
+function fmtLog(L){
+  if(L<4) return String(Math.round(10**L));
+  const g=Math.floor(L/3+1e-9), m=Math.floor(10**(L-3*g)+1e-6);
+  let s=['','K','M','B','T'][g];
+  if(s===undefined){let n=g-5,a='';a=String.fromCharCode(97+Math.floor(n/26)%26)+String.fromCharCode(97+n%26);s=a}
+  return m+s;
+}
+const fmt=e=>fmtLog(e*Math.LOG10E*Math.LN2);
+const fmtN=n=>n<1e4?String(Math.round(n)):fmtLog(Math.log10(n));
+let grid,score=0,best=0,max=1,path=[],size=60,busy=false;
+const floorE=()=>Math.max(1,max-10);
+const rand=()=>{const r=Math.random();return floorE()+(r<.28?0:r<.52?1:r<.72?2:r<.86?3:r<.95?4:5)};
+function make(e,x,y){
+  const el=document.createElement('div');el.className='tile';el.appendChild(document.createElement('i'));
+  board.insertBefore(el,svg);const t={e,x,y,el};paint(t);place(t);return t;
+}
+function paint(t){
+  const i=t.el.firstChild,s=fmt(t.e);i.textContent=s;i.style.background=color(t.e);
+  i.style.fontSize=size*(s.length<3?.42:s.length<4?.34:.27)+'px';
+}
+function place(t){t.el.style.width=t.el.style.height=size+'px';t.el.style.transform=`translate(${t.x*size}px,${t.y*size}px)`}
+function resize(){
+  const s=document.querySelector('.stage');
+  size=Math.max(30,Math.floor(Math.min(Math.min(s.clientWidth,440)/W,s.clientHeight/H)));
+  board.style.width=size*W+'px';board.style.height=size*H+'px';
+  if(grid) grid.flat().forEach(t=>{if(t){paint(t);place(t)}});
+}
+function hud(){
+  best=Math.max(best,score);
+  $('score').textContent=fmtN(score);$('best').textContent=fmtN(best);$('topTile').textContent=fmt(max);
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({g:grid.map(c=>c.map(t=>t.e)),score,best,max}))}catch(_){}}
+function start(fresh){
+  let d=null;try{d=JSON.parse(localStorage.getItem(KEY))}catch(_){}
+  if(d) best=d.best||0;
+  if(grid) grid.flat().forEach(t=>t.el.remove());
+  const use=!fresh&&d&&d.g;
+  score=use?d.score:0;max=use?d.max:1;
+  grid=[];
+  for(let x=0;x<W;x++){grid[x]=[];for(let y=0;y<H;y++)grid[x][y]=make(use?d.g[x][y]:rand(),x,y)}
+  ensureMove();grid.flat().forEach(t=>max=Math.max(max,t.e));hud();save();
+}
+function hasMove(){
+  for(let x=0;x<W;x++)for(let y=0;y<H;y++)for(const[dx,dy]of[[1,0],[0,1],[1,1],[1,-1]]){
+    const n=grid[x+dx]?.[y+dy];if(n&&n.e===grid[x][y].e)return true}
+  return false;
+}
+function ensureMove(){
+  if(hasMove())return false;
+  const x=Math.floor(Math.random()*(W-1)),y=Math.floor(Math.random()*H);
+  grid[x+1][y].e=grid[x][y].e;paint(grid[x+1][y]);return true;
+}
+function result(){
+  const m=Math.max(...path.map(t=>t.e));
+  return m+Math.ceil(Math.log2(path.reduce((s,t)=>s+2**(t.e-m),0))-1e-9);
+}
+function draw(){
+  svg.innerHTML='';
+  if(path.length>1){
+    const p=document.createElementNS('http://www.w3.org/2000/svg','polyline');
+    p.setAttribute('points',path.map(t=>`${(t.x+.5)*size},${(t.y+.5)*size}`).join(' '));
+    p.setAttribute('fill','none');p.setAttribute('stroke','#fff');p.setAttribute('stroke-opacity','.8');
+    p.setAttribute('stroke-width',size*.13);p.setAttribute('stroke-linecap','round');p.setAttribute('stroke-linejoin','round');
+    svg.appendChild(p);
+  }
+  const pv=$('preview');
+  if(path.length>1){const r=result();pv.textContent=fmt(r);pv.style.background=color(r)}else pv.textContent='';
+}
+function hit(ev){
+  const b=board.getBoundingClientRect(),px=(ev.clientX-b.left)/size,py=(ev.clientY-b.top)/size;
+  const x=Math.floor(px),y=Math.floor(py);
+  if(x<0||y<0||x>=W||y>=H||Math.hypot(px-x-.5,py-y-.5)>.45)return null;
+  return grid[x][y];
+}
+function add(t){
+  if(!t)return;
+  const last=path[path.length-1];
+  if(t===path[path.length-2]){path.pop().el.classList.remove('on');draw();return}
+  if(path.includes(t))return;
+  if(last){
+    if(Math.abs(t.x-last.x)>1||Math.abs(t.y-last.y)>1)return;
+    if(!(t.e===last.e||(path.length>1&&t.e===last.e+1)))return;
+  }
+  path.push(t);t.el.classList.add('on');draw();
+}
+function finish(cancel){
+  const chain=path;
+  if(!chain.length)return;
+  const r=chain.length>1&&!cancel?result():0;
+  path=[];chain.forEach(t=>t.el.classList.remove('on'));draw();
+  if(!r)return;
+  busy=true;
+  const end=chain.pop();end.e=r;paint(end);
+  chain.forEach(t=>{t.el.remove();grid[t.x][t.y]=null});
+  score+=2**r;
+  let note='';
+  if(r>max){
+    const before=floorE();max=r;note='New top tile: '+fmt(r)+'!';
+    if(floorE()>before){
+      note+=' Small tiles cleared.';
+      grid.flat().forEach(t=>{if(t&&t.e<floorE()){t.el.remove();grid[t.x][t.y]=null}});
+    }
+  }
+  fall();
+  setTimeout(()=>{
+    if(ensureMove())note='No moves left, so a new pair appeared.';
+    if(note)$('msg').textContent=note;
+    busy=false;hud();save();
+  },230);
+}
+function fall(){
+  const fresh=[];
+  for(let x=0;x<W;x++){
+    const col=grid[x].filter(Boolean),n=H-col.length;
+    const nu=[];for(let i=0;i<n;i++){const t=make(rand(),x,i-n);nu.push(t);fresh.push([t,i])}
+    grid[x]=nu.concat(col);
+  }
+  board.offsetHeight;
+  grid.forEach(c=>c.forEach((t,y)=>{t.y=y;place(t)}));
+}
+let pid=null;
+board.addEventListener('pointerdown',e=>{if(busy||pid!==null)return;pid=e.pointerId;board.setPointerCapture(pid);add(hit(e));e.preventDefault()});
+board.addEventListener('pointermove',e=>{if(e.pointerId===pid&&path.length)add(hit(e))});
+const up=c=>e=>{if(e.pointerId!==pid)return;pid=null;finish(c)};
+board.addEventListener('pointerup',up(false));board.addEventListener('pointercancel',up(true));
+let armed;
+$('new').onclick=()=>{
+  const b=$('new');
+  if(armed){clearTimeout(armed);armed=0;b.textContent='New game';if(!busy)start(true);return}
+  b.textContent='Tap again';armed=setTimeout(()=>{armed=0;b.textContent='New game'},2500);
+};
+addEventListener('resize',resize);
+resize();start(false);
+</script>
